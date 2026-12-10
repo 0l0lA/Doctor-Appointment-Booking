@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "504824289843",
+    "project_id": "medibook-0067",
+    "storage_bucket": "medibook-0067.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504824289843:android:ad1f8c208656d717dd2146",
+        "android_client_info": {
+          "package_name": "com.university.doctor_appointment_booking"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQCDISkuigZGJkMT_X_MhATowvoJkjdIY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
