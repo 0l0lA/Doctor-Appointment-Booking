@@ -3,6 +3,7 @@
 //   firebase emulators:exec --only firestore --project demo-medibook "npm --prefix firestore-tests test"
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import {
   assertFails,
   assertSucceeds,
@@ -89,7 +90,7 @@ describe('users', () => {
   test('a user edits their name and phone but not their role or status', async () => {
     await assertSucceeds(updateDoc(doc(as('p1'), 'users/p1'), { name: 'Lina', phoneNumber: '+962795550148' }));
     await assertFails(updateDoc(doc(as('p1'), 'users/p1'), { role: 'admin' }));
-    await assertFails(updateDoc(doc(as('p1'), 'users/p1'), { status: 'active' }));
+    await assertFails(updateDoc(doc(as('p1'), 'users/p1'), { status: 'disabled' }));
     await assertFails(updateDoc(doc(as('p1'), 'users/p2'), { name: 'X' }));
   });
 
@@ -179,6 +180,28 @@ describe('appointments and slots', () => {
     await assertFails(updateDoc(doc(as('d2'), 'appointments/x1'), { status: 'rejected' }));
     await assertFails(deleteDoc(doc(as('p2'), 'slots/d1_2027-01-10_10:00')));
     await assertSucceeds(deleteDoc(doc(as('d1'), 'slots/d1_2027-01-10_10:00')));
+  });
+
+  test('two patients booking the same time at once: only one wins', async () => {
+    const book = (uid, apptId) => {
+      const db = as(uid);
+      return runTransaction(db, async (tx) => {
+        const slotRef = doc(db, 'slots/d1_2027-01-11_09:00');
+        const slot = await tx.get(slotRef);
+        if (slot.exists()) throw new Error('slot-taken');
+        tx.set(slotRef, { appointmentId: apptId, doctorId: 'd1', date: new Date(2027, 0, 11), time: '09:00' });
+        tx.set(doc(db, `appointments/${apptId}`), { ...appt(uid, 'd1'), date: new Date(2027, 0, 11), time: '09:00' });
+      }).then(() => 'ok', () => 'taken');
+    };
+
+    const results = await Promise.all([book('p1', 'race1'), book('p2', 'race2')]);
+
+    assert.deepEqual([...results].sort(), ['ok', 'taken']);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const booked = await getDocs(query(collection(db, 'appointments'), where('time', '==', '09:00')));
+      assert.equal(booked.size, 1);
+    });
   });
 
   test('the admin reads all appointments', async () => {
