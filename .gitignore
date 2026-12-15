@@ -46,3 +46,8 @@ app.*.map.json
 
 # Course files and report drafts (not part of the app)
 Doc/
+
+# Firestore rules tests
+firestore-tests/node_modules/
+firebase-debug.log
+firestore-debug.log

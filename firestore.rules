@@ -1,11 +1,189 @@
 rules_version = '2';
 
-// Temporary rules for development: only signed-in users can read and write.
-// The full role-based rules (patient, doctor, admin) are task T-023.
+// MediBook Firestore security rules (task T-023).
+//
+// Roles come from users/{uid}.role: patient, doctor or admin. A disabled
+// account (users/{uid}.status == "disabled", US-029) cannot write.
+// Collections follow the Stage 1 mapping (section 3.1), plus `slots`,
+// the locks that stop two bookings of the same time (T-013).
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+
+    // ---------- helpers ----------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function me() {
+      return get(/databases/$(database)/documents/users/$(uid())).data;
+    }
+
+    function hasProfile() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(uid()));
+    }
+
+    function active() {
+      return hasProfile() && me().status == 'active';
+    }
+
+    function isAdmin() {
+      return active() && me().role == 'admin';
+    }
+
+    function isDoctor() {
+      return active() && me().role == 'doctor';
+    }
+
+    function isPatient() {
+      return active() && me().role == 'patient';
+    }
+
+    // Only these keys changed between the old and the new document.
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(keys);
+    }
+
+    function appointment(id) {
+      return get(/databases/$(database)/documents/appointments/$(id)).data;
+    }
+
+    function appointmentAfter(id) {
+      return getAfter(/databases/$(database)/documents/appointments/$(id)).data;
+    }
+
+    // ---------- users ----------
+    // Everyone signed in can read names (doctors list, patient info).
+    // A patient creates their own user at register. Only the admin
+    // changes role, status or email, or makes doctor accounts.
+    match /users/{userId} {
+      allow read: if signedIn();
+
+      allow create: if isAdmin()
+        || (signedIn() && userId == uid()
+            && request.resource.data.role == 'patient'
+            && request.resource.data.status == 'active');
+
+      allow update: if isAdmin()
+        || (active() && userId == uid()
+            && onlyChanges(['name', 'phoneNumber']));
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- patients ----------
+    match /patients/{patientId} {
+      allow read: if (signedIn() && patientId == uid())
+        || isDoctor() || isAdmin();
+
+      // Created at register, together with users/{uid}.
+      allow create: if isAdmin()
+        || (signedIn() && patientId == uid()
+            && request.resource.data.userId == uid());
+
+      allow update: if isAdmin()
+        || (active() && patientId == uid()
+            && request.resource.data.userId == uid());
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- doctors ----------
+    // The admin adds and removes doctors (A-004). A doctor edits their
+    // own bio, experience and fee (D-002).
+    match /doctors/{doctorId} {
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isDoctor() && doctorId == uid()
+            && onlyChanges(['bio', 'experienceYears', 'fee']));
+    }
+
+    // ---------- admins ----------
+    match /admins/{adminId} {
+      allow read: if isAdmin();
+      allow write: if isAdmin() && adminId == uid();
+    }
+
+    // ---------- availability ----------
+    // Patients read the working hours to see free times. A doctor
+    // writes only their own (D-004).
+    match /availability/{periodId} {
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        || (isDoctor() && request.resource.data.doctorId == uid());
+      allow update: if isAdmin()
+        || (isDoctor() && resource.data.doctorId == uid()
+            && request.resource.data.doctorId == uid());
+      allow delete: if isAdmin()
+        || (isDoctor() && resource.data.doctorId == uid());
+    }
+
+    // ---------- appointments ----------
+    // A patient sees their own, a doctor sees theirs, the admin sees all.
+    match /appointments/{appointmentId} {
+      allow read: if isAdmin()
+        || (active() && (resource.data.patientId == uid()
+                         || resource.data.doctorId == uid()));
+
+      // A patient books for themselves, always as pending.
+      allow create: if isPatient()
+        && request.resource.data.patientId == uid()
+        && request.resource.data.status == 'pending';
+
+      // Patient: cancel, or reschedule (back to pending).
+      // Doctor: change the status only (accept, reject, cancel, complete).
+      allow update: if isAdmin()
+        || (isPatient() && resource.data.patientId == uid()
+            && resource.data.status in ['pending', 'confirmed']
+            && onlyChanges(['status', 'date', 'time'])
+            && request.resource.data.status in ['pending', 'cancelled'])
+        || (isDoctor() && resource.data.doctorId == uid()
+            && onlyChanges(['status']));
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- slots ----------
+    // The locks that stop double booking. Readable so patients see which
+    // times are taken; they hold no patient data.
+    match /slots/{slotId} {
+      allow read: if signedIn();
+
+      // Written in the same transaction as the appointment it locks.
+      allow create: if isAdmin()
+        || (active()
+            && (appointmentAfter(request.resource.data.appointmentId).patientId == uid()
+                || appointmentAfter(request.resource.data.appointmentId).doctorId == uid()));
+
+      allow delete: if isAdmin()
+        || (active()
+            && (appointment(resource.data.appointmentId).patientId == uid()
+                || appointment(resource.data.appointmentId).doctorId == uid()));
+
+      allow update: if false;
+    }
+
+    // ---------- visits ----------
+    // The doctor saves the visit after the appointment (T-018) and sees a
+    // patient's past visits (US-023). The patient can read their own.
+    match /visits/{visitId} {
+      allow read: if isAdmin()
+        || isDoctor()
+        || (active()
+            && appointment(resource.data.appointmentId).patientId == uid());
+
+      allow create, update: if isAdmin()
+        || (isDoctor()
+            && appointment(request.resource.data.appointmentId).doctorId == uid());
+
+      allow delete: if isAdmin();
     }
   }
 }
