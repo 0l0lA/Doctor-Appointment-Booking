@@ -115,9 +115,16 @@ class AppointmentService {
 
   /// The times ("HH:mm") already taken for a doctor on a day. T-012 removes
   /// them from the doctor's working hours to find the free times.
+  ///
+  /// Reads the slot locks, not the appointments, so a patient can see
+  /// which times are taken without seeing other patients' appointments
+  /// (the security rules only let a patient read their own).
   Future<Set<String>> getBookedTimes(String doctorId, DateTime date) async {
-    final appointments = await _appointmentsOn(doctorId, date);
-    return appointments.where((a) => a.blocksSlot).map((a) => a.time).toSet();
+    final snapshot = await _slots
+        .where('doctorId', isEqualTo: doctorId)
+        .where('date', isEqualTo: DateTime(date.year, date.month, date.day))
+        .get();
+    return snapshot.docs.map((d) => d.data()['time'] as String).toSet();
   }
 
   /// The appointments of a patient, newest first (My appointments, P-008).
@@ -235,23 +242,9 @@ class AppointmentService {
   Map<String, dynamic> _slotData(AppointmentModel a) => {
     'appointmentId': a.id,
     'doctorId': a.doctorId,
-    'patientId': a.patientId,
     'date': DateTime(a.date.year, a.date.month, a.date.day),
     'time': a.time,
   };
-
-  Future<List<AppointmentModel>> _appointmentsOn(
-    String doctorId,
-    DateTime date,
-  ) async {
-    final snapshot = await _appointments
-        .where('doctorId', isEqualTo: doctorId)
-        .where('date', isEqualTo: DateTime(date.year, date.month, date.day))
-        .get();
-    return snapshot.docs
-        .map((d) => AppointmentModel.fromMap(d.id, d.data()))
-        .toList();
-  }
 
   List<AppointmentModel> _sorted(
     List<QueryDocumentSnapshot<Map<String, dynamic>>> docs, {
