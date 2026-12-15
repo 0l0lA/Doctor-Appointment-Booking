@@ -1,0 +1,25 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "medibook-0067",
+          "appId": "1:504824289843:android:ad1f8c208656d717dd2146",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "medibook-0067",
+          "configurations": {
+            "android": "1:504824289843:android:ad1f8c208656d717dd2146",
+            "ios": "1:504824289843:ios:7e32998d453567f4dd2146"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}
