@@ -75,9 +75,14 @@ const as = (uid) => env.authenticatedContext(uid).firestore();
 const guest = () => env.unauthenticatedContext().firestore();
 
 describe('users', () => {
-  test('signed-in users read users, guests do not', async () => {
+  test('patients read their own profile and doctors but cannot browse other patients', async () => {
     await assertSucceeds(getDoc(doc(as('p1'), 'users/d1')));
     await assertFails(getDoc(doc(guest(), 'users/d1')));
+    await assertSucceeds(getDoc(doc(as('p1'), 'users/p1')));
+    await assertFails(getDoc(doc(as('p1'), 'users/p2')));
+    await assertFails(getDocs(collection(as('p1'), 'users')));
+    await assertSucceeds(getDoc(doc(as('d1'), 'users/p1')));
+    await assertSucceeds(getDocs(collection(as('a1'), 'users')));
   });
 
   test('a new user registers as an active patient only', async () => {

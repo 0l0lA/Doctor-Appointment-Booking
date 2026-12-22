@@ -59,11 +59,14 @@ service cloud.firestore {
     }
 
     // ---------- users ----------
-    // Everyone signed in can read names (doctors list, patient info).
+    // Patients look up doctors. Staff look up patients for clinic workflows.
     // A patient creates their own user at register. Only the admin
     // changes role, status or email, or makes doctor accounts.
     match /users/{userId} {
-      allow read: if signedIn();
+      allow get: if (signedIn() && userId == uid()) || isAdmin()
+        || (active() && resource.data.role == 'doctor')
+        || (isDoctor() && resource.data.role == 'patient');
+      allow list: if isAdmin();
 
       allow create: if isAdmin()
         || (signedIn() && userId == uid()
