@@ -158,14 +158,30 @@ class AppointmentService {
   /// rejected appointment frees its time again.
   Future<void> updateStatus(
     String appointmentId,
-    AppointmentStatus status,
-  ) async {
+    AppointmentStatus status, {
+    String? doctorNotes,
+  }) async {
     final ref = _appointments.doc(appointmentId);
     await _db.runTransaction((tx) async {
       final doc = await tx.get(ref);
       final data = doc.data();
       if (data == null) throw AppointmentException.notFound();
       final current = AppointmentModel.fromMap(doc.id, data);
+      final allowed = switch (status) {
+        AppointmentStatus.confirmed || AppointmentStatus.rejected =>
+          current.status == AppointmentStatus.pending,
+        AppointmentStatus.cancelled => current.canBeChanged,
+        AppointmentStatus.completed =>
+          current.status == AppointmentStatus.confirmed &&
+              !current.dateTime.isAfter(_now()),
+        AppointmentStatus.pending => false,
+      };
+      if (!allowed) {
+        throw const AppointmentException(
+          'cannot-change',
+          'This action is unavailable for this appointment.',
+        );
+      }
       final updated = current.copyWith(status: status);
 
       final slotRef = _slots.doc(
@@ -176,16 +192,36 @@ class AppointmentService {
           slot.exists && slot.data()?['appointmentId'] == current.id;
 
       if (!updated.blocksSlot && ownsSlot) tx.delete(slotRef);
+      if (status == AppointmentStatus.completed) {
+        final visit = VisitModel(
+          id: current.id,
+          appointmentId: current.id,
+          visitDate: current.date,
+          visitTime: current.time,
+          reason: current.reason,
+          doctorNotes: doctorNotes?.trim() ?? '',
+        );
+        tx.set(_db.collection('visits').doc(current.id), {
+          ...visit.toMap(),
+          'patientId': current.patientId,
+          'doctorId': current.doctorId,
+        });
+      }
       tx.update(ref, {'status': status.name});
     });
   }
 
   /// Cancels a pending or confirmed appointment (P-009, D-010).
-  Future<void> cancelAppointment(String appointmentId) async {
-    final current = await getAppointment(appointmentId);
-    if (current == null) throw AppointmentException.notFound();
-    if (!current.canBeChanged) throw AppointmentException.cannotChange();
-    await updateStatus(appointmentId, AppointmentStatus.cancelled);
+  Future<void> cancelAppointment(String appointmentId) =>
+      updateStatus(appointmentId, AppointmentStatus.cancelled);
+
+  Future<List<VisitModel>> visits(String patientId) async {
+    final result = await _db
+        .collection('visits')
+        .where('patientId', isEqualTo: patientId)
+        .get();
+    return result.docs.map((d) => VisitModel.fromMap(d.id, d.data())).toList()
+      ..sort((a, b) => b.visitDate.compareTo(a.visitDate));
   }
 
   /// Moves an appointment to a new day and time (P-010). The old time is
@@ -220,7 +256,10 @@ class AppointmentService {
         slotId(current.doctorId, current.date, current.time),
       );
       final newSlotRef = _slots.doc(slotId(current.doctorId, day, newTime));
-      if (oldSlotRef.id == newSlotRef.id) return;
+      if (oldSlotRef.id == newSlotRef.id) {
+        updated = current;
+        return;
+      }
 
       final oldSlot = await tx.get(oldSlotRef);
       final newSlot = await tx.get(newSlotRef);

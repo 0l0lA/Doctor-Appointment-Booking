@@ -69,8 +69,12 @@ class AdminService {
     Query<Map<String, dynamic>> query = _users;
     if (role != null) query = query.where('role', isEqualTo: role.name);
     return query.snapshots().map((s) {
-      final list = s.docs.map((d) => UserModel.fromMap(d.id, d.data())).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final list =
+          s.docs
+              .where((d) => d.data()['removed'] != true)
+              .map((d) => UserModel.fromMap(d.id, d.data()))
+              .toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return list;
     });
   }
@@ -95,7 +99,9 @@ class AdminService {
   Future<DashboardStats> getDashboardStats() async {
     final usersSnap = await _users.get();
     final apptSnap = await _appointments.get();
-    final users = usersSnap.docs.map((d) => UserModel.fromMap(d.id, d.data()));
+    final users = usersSnap.docs
+        .where((d) => d.data()['removed'] != true)
+        .map((d) => UserModel.fromMap(d.id, d.data()));
     final appts = apptSnap.docs
         .map((d) => AppointmentModel.fromMap(d.id, d.data()))
         .toList();
