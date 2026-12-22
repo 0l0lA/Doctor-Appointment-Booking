@@ -1,30 +1,28 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:doctor_appointment_booking/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:doctor_appointment_booking/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
-
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('registration validates before contacting Firebase', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: Login()));
+    await tester.tap(find.text('Register as a patient'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    for (final (i, value) in ['Lina', 'abcd', 'bad', '123', 'abcd'].indexed) {
+      await tester.enterText(fields.at(i), value);
+    }
+    await tester.ensureVisible(find.text('Create account'));
+    await tester.tap(find.text('Create account'));
     await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    for (final message in [
+      'Enter a valid email',
+      'Enter 7 to 15 digits',
+      'Use at least 6 characters',
+      'Passwords do not match',
+    ]) {
+      expect(find.text(message), findsOneWidget);
+    }
   });
 }
