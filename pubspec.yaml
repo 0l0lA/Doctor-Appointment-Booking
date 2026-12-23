@@ -62,15 +62,6 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
-  fonts:
-    - family: Poppins
-      fonts:
-        - asset: assets/fonts/poppins-Poppins-Regular.ttf
-        - asset: assets/fonts/poppins-Poppins-SemiBold.ttf
-          weight: 600
-    - family: Cairo
-      fonts:
-        - asset: assets/fonts/cairo-Cairo.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

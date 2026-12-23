@@ -1,6 +1,6 @@
-import 'package:doctor_appointment_booking/main.dart';
-import 'package:doctor_appointment_booking/design.dart';
-import 'package:doctor_appointment_booking/clinic.dart';
+import 'package:doctor_appointment_booking/thaer_ui/main.dart';
+import 'package:doctor_appointment_booking/thaer_ui/design.dart';
+import 'package:doctor_appointment_booking/thaer_ui/screens.dart';
 import 'package:doctor_appointment_booking/models/models.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';

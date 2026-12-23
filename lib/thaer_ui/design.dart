@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../editor.dart';
+
 ThemeData clinicTheme() {
   final palette = ColorScheme.fromSeed(seedColor: const Color(0xff00796e));
   const outline = OutlineInputBorder(
@@ -53,8 +55,9 @@ class ClinicCard extends StatelessWidget {
         children: [
           Text(
             title,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w600),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
           Text(description),
@@ -86,10 +89,39 @@ class Brand extends StatelessWidget {
       const SizedBox(height: 12),
       Text(
         'MediBook',
-        style: Theme.of(context).textTheme.headlineMedium
-            ?.copyWith(fontWeight: FontWeight.w600),
+        style: Theme.of(
+          context,
+        ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w600),
       ),
       const SizedBox(height: 16),
     ],
   );
+}
+
+/// Layout only. The shared Editor owns validation and submission.
+class ClinicForm extends StatelessWidget {
+  const ClinicForm({
+    super.key,
+    required this.label,
+    required this.fields,
+    required this.save,
+  });
+  final String label;
+  final Map<String, String> fields;
+  final Future<void> Function(Map<String, String>) save;
+
+  @override
+  Widget build(BuildContext context) {
+    final parent = Theme.of(context);
+    return Theme(
+      data: parent.copyWith(
+        filledButtonTheme: FilledButtonThemeData(
+          style: parent.filledButtonTheme.style?.copyWith(
+            minimumSize: const WidgetStatePropertyAll(Size.fromHeight(48)),
+          ),
+        ),
+      ),
+      child: Editor(label: label, fields: fields, save: save),
+    );
+  }
 }

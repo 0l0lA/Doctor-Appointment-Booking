@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-
 import 'services/error_messages.dart';
 
 class Editor extends StatefulWidget {
@@ -68,29 +67,16 @@ class _EditorState extends State<Editor> {
             child: TextFormField(
               enabled: !busy,
               initialValue: values[field],
-              keyboardType: switch (field) {
-                'Phone' => TextInputType.phone,
-                'Email' => TextInputType.emailAddress,
-                _ => TextInputType.text,
-              },
-              autocorrect: !field.toLowerCase().contains('password'),
               decoration: InputDecoration(labelText: field),
               obscureText: field.toLowerCase().contains('password'),
               validator: (s) => validate(field, s ?? ''),
               onChanged: (s) => values[field] = s,
             ),
           ),
-        if (error != null)
-          Text(
-            error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton(
-            onPressed: busy ? null : submit,
-            child: Text(busy ? 'Saving…' : widget.label),
-          ),
+        if (error != null) Text(error!),
+        FilledButton(
+          onPressed: busy ? null : submit,
+          child: Text(busy ? 'Saving…' : widget.label),
         ),
       ],
     ),
