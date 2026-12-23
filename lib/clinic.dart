@@ -1,5 +1,9 @@
+import 'design.dart';
+import 'services/availability_service.dart';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'models/models.dart';
 import 'services/account_service.dart';
 import 'services/admin_service.dart';
@@ -11,18 +15,35 @@ import 'services/slot_service.dart';
 import 'editor.dart';
 
 class Clinic extends StatefulWidget {
-  const Clinic({super.key, required this.user});
+  const Clinic({super.key, this.firestore, required this.user});
   final UserModel user;
+  final FirebaseFirestore? firestore;
   @override
   State<Clinic> createState() => _ClinicState();
 }
 
 class _ClinicState extends State<Clinic> {
   UserModel get user => widget.user;
-  final slots = SlotService();
-  final appointments = AppointmentService();
-  final accounts = AccountService();
-  late final users = AdminService().watchUsers();
+
+  late final db = widget.firestore ?? FirebaseFirestore.instance;
+  late final slots = SlotService(firestore: db);
+  late final appointments = AppointmentService(firestore: db);
+  late final accounts = AccountService(firestore: db);
+  late final availability = AvailabilityService(firestore: db);
+  late final admin = AdminService(firestore: db);
+  late final patients = admin.watchUsers(role: UserRole.patient);
+  late final staff = admin.watchUsers(role: UserRole.doctor);
+  late final allVisits = admin.watchAllAppointments();
+  late final hours = availability.watchAvailability(user.id);
+  late final requests = bookings.map(
+    (items) =>
+        items.where((a) => a.status == AppointmentStatus.pending).toList(),
+  );
+  late final schedule = bookings.map(
+    (items) =>
+        items.where((a) => a.status != AppointmentStatus.pending).toList(),
+  );
+  int index = 0;
   late final bookings = user.isDoctor
       ? appointments.watchDoctorAppointments(user.id)
       : appointments.watchPatientAppointments(user.id);
@@ -78,7 +99,7 @@ class _ClinicState extends State<Clinic> {
   Future<void> doctorForm([UserModel? doctor]) async {
     final info = doctor == null
         ? null
-        : await DoctorService().getDoctor(doctor.id);
+        : await DoctorService(firestore: db).getDoctor(doctor.id);
     await edit(
       doctor == null ? 'Add doctor' : 'Edit doctor',
       {
@@ -129,20 +150,8 @@ class _ClinicState extends State<Clinic> {
     },
   );
 
-  Widget panel(String title, String subtitle, List<Widget> actions) => Card(
-    margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          Text(subtitle),
-          Wrap(spacing: 6, children: actions),
-        ],
-      ),
-    ),
-  );
+  Widget panel(String title, String subtitle, List<Widget> actions) =>
+      ClinicCard(title, subtitle, actions);
   Widget button(String text, Future<void> Function() action) =>
       TextButton(onPressed: () => run(action), child: Text(text));
 
@@ -168,6 +177,7 @@ class _ClinicState extends State<Clinic> {
 
   Future<void> choose(
     String doctor, {
+    required String name,
     AppointmentModel? previous,
     DateTime? first,
   }) async {
@@ -200,7 +210,7 @@ class _ClinicState extends State<Clinic> {
     );
     if (time == null) return;
     await edit(
-      '${previous == null ? "Book" : "Reschedule"} ${date.toString().substring(0, 10)} $time',
+      '${previous == null ? "Book" : "Reschedule"} with $name · ${date.toString().substring(0, 10)} $time',
       {if (previous == null) 'Reason': ''},
       (v) async {
         if (previous == null) {
@@ -239,8 +249,20 @@ class _ClinicState extends State<Clinic> {
                   ? 'No working hours'
                   : 'Next available · ${when(next)}',
               [
+                button('View profile', () async {
+                  final book = await detail('Doctor profile', d.name, [
+                    if (d.bio.isNotEmpty) d.bio,
+                    '${d.experienceYears} years of experience',
+                    'Consultation fee: ${d.fee.toStringAsFixed(2)}',
+                    if (d.phoneNumber.isNotEmpty) d.phoneNumber,
+                    if (next != null) 'Next available: ${when(next)}',
+                  ], next == null ? null : 'Book appointment');
+                  if (book && mounted) {
+                    await choose(d.id, name: d.name, first: next);
+                  }
+                }),
                 if (next != null)
-                  button('Book', () => choose(d.id, first: next)),
+                  button('Book', () => choose(d.id, name: d.name, first: next)),
               ],
             ),
         ],
@@ -278,12 +300,33 @@ class _ClinicState extends State<Clinic> {
   Widget appointment(AppointmentModel a) {
     final id = user.isDoctor ? a.patientId : a.doctorId;
     return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future: FirebaseFirestore.instance.collection('users').doc(id).get(),
+      future: db.collection('users').doc(id).get(),
       builder: (context, s) => panel(
-        '${s.data?.data()?["name"] ?? "…"} · ${a.status.name}',
+        '${s.data?.data()?["name"] ?? (s.connectionState == ConnectionState.waiting ? "…" : "Unavailable")} · ${a.status.name}',
         '${when(a.dateTime)} · ${a.reason}',
         [
+          button('Details', () async {
+            final patient = user.isAdmin
+                ? await db.collection('users').doc(a.patientId).get()
+                : null;
+            if (!mounted) return;
+            await detail('Appointment details', when(a.dateTime), [
+              if (patient != null)
+                'Patient: ${patient.data()?['name'] ?? 'Unavailable'}',
+              '${user.isDoctor ? 'Patient' : 'Doctor'}: ${s.data?.data()?['name'] ?? 'Unavailable'}',
+              'Status: ${a.status.name}',
+              if (a.reason.isNotEmpty) 'Reason: ${a.reason}',
+            ], null);
+          }),
           if (user.isDoctor) ...[
+            if (s.hasData)
+              button('Patient info', () async {
+                final data = s.data!.data();
+                await detail('Patient info', data?['name'] ?? 'Unavailable', [
+                  data?['phoneNumber'] ?? '',
+                  data?['email'] ?? '',
+                ], null);
+              }),
             button('Past visits', () => history(a.patientId)),
             if (a.status == AppointmentStatus.pending) ...[
               button(
@@ -316,11 +359,18 @@ class _ClinicState extends State<Clinic> {
           ],
           if (a.canBeChanged) ...[
             if (user.isPatient)
-              button('Reschedule', () => choose(a.doctorId, previous: a)),
+              button(
+                'Reschedule',
+                () => choose(
+                  a.doctorId,
+                  name: s.data?.data()?['name'] ?? 'Doctor',
+                  previous: a,
+                ),
+              ),
             button(
               'Cancel',
               () => edit(
-                'Cancel appointment?',
+                'Cancel appointment on ${when(a.dateTime)}?',
                 {},
                 (_) => appointments.cancelAppointment(a.id),
               ),
@@ -331,46 +381,296 @@ class _ClinicState extends State<Clinic> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: user.isPatient ? 2 : 1,
-    child: Scaffold(
-      appBar: AppBar(
-        title: Text('MediBook · ${user.name}'),
-        actions: [
-          if (user.isPatient)
-            IconButton(
-              onPressed: () => setState(() => doctors = slots.directory()),
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Refresh doctors',
+  Future<bool> detail(
+    String title,
+    String heading,
+    List<String> lines,
+    String? action,
+  ) async {
+    return await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            settings: RouteSettings(
+              name:
+                  '/${user.role.name}/${title.toLowerCase().replaceAll(' ', '-')}',
             ),
-          IconButton(
-            onPressed: AuthService().logout,
-            icon: const Icon(Icons.logout),
-            tooltip: 'Sign out',
+            builder: (page) => Scaffold(
+              appBar: AppBar(title: Text(title)),
+              body: SafeArea(
+                child: ListView(
+                  children: [
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: ClinicCard(heading, lines.join('\n\n'), [
+                          if (action != null)
+                            FilledButton(
+                              onPressed: () => Navigator.pop(page, true),
+                              child: Text(action),
+                            ),
+                        ]),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
+        ) ??
+        false;
+  }
+
+  Future<void> period([AvailabilityModel? old]) async {
+    final day = await showDialog<int>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: const Text('Choose weekday'),
+        children: [
+          for (final (i, label) in AvailabilityModel.dayNames.indexed)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialog, i + 1),
+              child: Text(label),
+            ),
         ],
-        bottom: TabBar(
-          tabs: [
-            if (user.isPatient) const Tab(text: 'Doctors'),
-            Tab(text: user.isAdmin ? 'Accounts' : 'Appointments'),
+      ),
+    );
+    if (day == null || !mounted) return;
+    await edit(
+      'Save ${AvailabilityModel.dayNames[day - 1]} hours',
+      {
+        'Start (HH:mm)': old?.startTime ?? '09:00',
+        'End (HH:mm)': old?.endTime ?? '17:00',
+      },
+      (v) async {
+        final week = await availability.getAvailability(user.id);
+        week.removeWhere((p) => p.id == old?.id);
+        week.add(
+          AvailabilityModel(
+            id: old?.id ?? '',
+            doctorId: user.id,
+            dayOfWeek: day,
+            startTime: v['Start (HH:mm)']!,
+            endTime: v['End (HH:mm)']!,
+            isActive: old?.isActive ?? true,
+          ),
+        );
+        await availability.saveWeek(user.id, week);
+      },
+    );
+  }
+
+  Widget workingHours() => Column(
+    children: [
+      button('Add working hours', () => period()),
+      Expanded(
+        child: list(
+          hours,
+          (p) => panel(
+            p.dayName,
+            '${p.startTime} – ${p.endTime}${p.isActive ? '' : ' (inactive)'}',
+            [
+              button('Edit', () => period(p)),
+              button(
+                'Remove',
+                () =>
+                    edit('Remove ${p.dayName} ${p.startTime}?', {}, (_) async {
+                      final week = await availability.getAvailability(user.id);
+                      week.removeWhere((item) => item.id == p.id);
+                      await availability.saveWeek(user.id, week);
+                    }),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget dashboard() {
+    if (user.isAdmin) {
+      return FutureBuilder<DashboardStats>(
+        future: admin.getDashboardStats(),
+        builder: (_, snapshot) {
+          if (snapshot.hasError) {
+            return Center(child: Text(errorMessage(snapshot.error!)));
+          }
+          final stats = snapshot.data;
+          if (stats == null) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return overview('${stats.appointmentsToday} appointments today', [
+            '${stats.patients} patients',
+            '${stats.activeDoctors} active doctors',
+            '${stats.appointments} total bookings · ${stats.pending} pending',
+            '${stats.confirmed} confirmed · ${stats.completed} completed',
+            '${stats.cancelled} cancelled or rejected',
+          ]);
+        },
+      );
+    }
+    return StreamBuilder<List<AppointmentModel>>(
+      stream: bookings,
+      builder: (_, snapshot) {
+        if (snapshot.hasError) {
+          return Center(child: Text(errorMessage(snapshot.error!)));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final upcoming = snapshot.data!.where((a) => a.isUpcoming).toList()
+          ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+        final pending = snapshot.data!
+            .where((a) => a.status == AppointmentStatus.pending)
+            .length;
+        return overview(
+          upcoming.isEmpty
+              ? 'No upcoming visits'
+              : 'Next visit · ${when(upcoming.first.dateTime)}',
+          [
+            if (upcoming.isNotEmpty) 'Status: ${upcoming.first.status.name}',
+            '${upcoming.length} upcoming · $pending pending',
+          ],
+        );
+      },
+    );
+  }
+
+  List<(String, IconData)> get pages => [
+    ('Home', Icons.home_outlined),
+    if (user.isPatient) ...[
+      ('Doctors', Icons.groups_outlined),
+      ('My visits', Icons.event_note),
+    ] else if (user.isDoctor) ...[
+      ('Requests', Icons.inbox_outlined),
+      ('Schedule', Icons.date_range),
+      ('Hours', Icons.access_time),
+    ] else ...[
+      ('Patients', Icons.people_outline),
+      ('Doctors', Icons.medical_services_outlined),
+      ('Bookings', Icons.event_note),
+    ],
+  ];
+  void select(int i) => setState(() {
+    index = i;
+    if (user.isPatient && i == 1) doctors = slots.directory();
+  });
+  Widget overview(String title, List<String> lines) => ListView(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    children: [
+      Container(
+        margin: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(22),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Hello, ${user.name}',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 16),
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            for (final line in lines) Text(line),
           ],
         ),
       ),
-      body: TabBarView(
-        children: [
-          if (user.isPatient) directory(),
-          if (user.isAdmin)
-            Column(
-              children: [
-                button('Add doctor', () => doctorForm()),
-                Expanded(child: list(users, account)),
-              ],
-            )
-          else
-            list(bookings, appointment),
-        ],
-      ),
-    ),
+      for (final (i, page) in pages.indexed.skip(1))
+        Card(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+          child: ListTile(
+            leading: Icon(page.$2),
+            title: Text(page.$1),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => select(i),
+          ),
+        ),
+    ],
   );
+
+  Widget content() => switch (pages[index].$1) {
+    'Doctors' when user.isPatient => directory(),
+    'My visits' => list(bookings, appointment),
+    'Requests' => list(requests, appointment),
+    'Schedule' => list(schedule, appointment),
+    'Hours' => workingHours(),
+    'Patients' => list(patients, account),
+    'Doctors' => Column(
+      children: [
+        button('Add doctor', () => doctorForm()),
+        Expanded(child: list(staff, account)),
+      ],
+    ),
+    'Bookings' => list(allVisits, appointment),
+    _ => dashboard(),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 760;
+    return PopScope(
+      canPop: index == 0,
+      onPopInvokedWithResult: (popped, result) {
+        if (!popped) select(0);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(index == 0 ? 'MediBook' : pages[index].$1),
+          actions: [
+            if (user.isPatient && index == 1)
+              IconButton(
+                onPressed: () => select(1),
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Refresh doctors',
+              ),
+            IconButton(
+              onPressed: () => AuthService().logout(),
+              icon: const Icon(Icons.logout),
+              tooltip: 'Sign out',
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Row(
+            children: [
+              if (wide)
+                NavigationRail(
+                  selectedIndex: index,
+                  onDestinationSelected: select,
+                  extended: true,
+                  destinations: [
+                    for (final page in pages)
+                      NavigationRailDestination(
+                        icon: Icon(page.$2),
+                        label: Text(page.$1),
+                      ),
+                  ],
+                ),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: KeyedSubtree(key: ValueKey(index), child: content()),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        bottomNavigationBar: wide
+            ? null
+            : NavigationBar(
+                selectedIndex: index,
+                onDestinationSelected: select,
+                labelBehavior:
+                    NavigationDestinationLabelBehavior.onlyShowSelected,
+                destinations: [
+                  for (final page in pages)
+                    NavigationDestination(icon: Icon(page.$2), label: page.$1),
+                ],
+              ),
+      ),
+    );
+  }
 }
