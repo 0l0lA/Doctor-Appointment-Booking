@@ -119,7 +119,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(theme: clinicTheme(), home: const Login()),
     );
-    final theme = Theme.of(tester.element(find.byType(ClinicForm)));
+    final theme = Theme.of(tester.element(find.byType(Form)));
     expect(theme.textTheme.bodyMedium!.fontFamily, 'Poppins');
     expect(theme.textTheme.bodyMedium!.fontFamilyFallback, contains('Cairo'));
     expect(theme.inputDecorationTheme.filled, isTrue);
@@ -138,9 +138,10 @@ void main() {
         greaterThanOrEqualTo(4.5),
       );
     }
-    final avatar = tester.widget<CircleAvatar>(find.byType(CircleAvatar));
-    expect(avatar.backgroundColor, theme.colorScheme.primary);
-    expect(theme.filledButtonTheme.style!.minimumSize!.resolve({})!.height, 48);
+    final mark = tester.widget<CalendarMark>(find.byType(CalendarMark));
+    expect(mark.light, isFalse);
+    expect(theme.colorScheme.primary, const Color(0xff2563eb));
+    expect(theme.filledButtonTheme.style!.minimumSize!.resolve({})!.height, 54);
   });
 
   testWidgets(
@@ -163,7 +164,7 @@ void main() {
       await t.pumpAndSettle();
       await click(t, 'Try again');
       expect(attempts, 2);
-      expect(find.text('Get started'), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget);
     },
   );
 
@@ -174,24 +175,24 @@ void main() {
     final auth = MockFirebaseAuth();
     await t.pumpWidget(BookingApp(auth: auth, firestore: db));
     await t.pumpAndSettle();
-    await click(t, 'Get started');
-    await click(t, 'Register as a patient');
+    await click(t, 'Skip');
+    await click(t, 'Sign up');
     await fill(t, [
       'Lina',
-      '0000000000',
       'p@example.test',
+      '0000000000',
       'demoPass',
       'different',
     ]);
-    await click(t, 'Create account');
+    await press(t, find.widgetWithText(FilledButton, 'Create account'));
     expect(find.text('Passwords do not match'), findsOneWidget);
     expect(auth.currentUser, isNull);
     await t.enterText(find.byType(TextFormField).last, 'demoPass');
-    await click(t, 'Create account');
-    expect(find.text('Hello, Lina'), findsOneWidget);
+    await press(t, find.widgetWithText(FilledButton, 'Create account'));
+    expect(find.text('Lina'), findsOneWidget);
     expect(find.text('Requests'), findsNothing);
     await press(t, find.byTooltip('Sign out'));
-    await click(t, 'Get started');
+    await click(t, 'Skip');
     await click(t, 'Forgot password?');
     await fill(t, ['p@example.test']);
     await click(t, 'Send reset link');
@@ -210,7 +211,7 @@ void main() {
       await profile.set({'role': 'admin', 'name': 'Omar', 'status': 'active'});
       await t.pumpWidget(BookingApp(auth: auth, firestore: db));
       await t.pumpAndSettle();
-      await click(t, 'Get started');
+      await click(t, 'Skip');
       await fill(t, ['m@example.test', 'demoPass']);
       await click(t, 'Sign in');
       await click(t, 'Doctors');
@@ -228,7 +229,7 @@ void main() {
       expect(find.text('Choose weekday'), findsNothing);
       expect(find.text('Account unavailable'), findsOneWidget);
       await click(t, 'Sign out');
-      expect(find.text('Get started'), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget);
     },
   );
 
@@ -281,11 +282,13 @@ void main() {
       await click(t, 'Accept');
       expect(find.text('No records yet'), findsOneWidget);
       await press(t, find.byIcon(Icons.date_range));
-      expect(find.text('Lina · confirmed'), findsOneWidget);
+      expect(find.text('Lina'), findsOneWidget);
+      expect(find.text('Confirmed'), findsOneWidget);
       await click(t, 'Today only');
       expect(find.text('No records yet'), findsOneWidget);
       await click(t, 'Today only');
-      expect(find.text('Lina · confirmed'), findsOneWidget);
+      expect(find.text('Lina'), findsOneWidget);
+      expect(find.text('Confirmed'), findsOneWidget);
     },
   );
 
@@ -298,13 +301,15 @@ void main() {
       await click(t, 'Requests');
       await click(t, 'Reject');
       await press(t, find.byIcon(Icons.date_range));
-      expect(find.text('Lina · rejected'), findsOneWidget);
+      expect(find.text('Lina'), findsOneWidget);
+      expect(find.text('Rejected'), findsOneWidget);
       await seedAppointment(db, past: true);
       await t.pumpAndSettle();
       await click(t, 'Complete visit');
       await fill(t, ['Return next month']);
       await press(t, find.widgetWithText(FilledButton, 'Save visit'));
-      expect(find.text('Lina · completed'), findsOneWidget);
+      expect(find.text('Lina'), findsOneWidget);
+      expect(find.text('Completed'), findsOneWidget);
       await click(t, 'Past visits');
       expect(find.textContaining('Return next month'), findsOneWidget);
     },
@@ -323,9 +328,9 @@ void main() {
     await t.pumpAndSettle();
     await click(t, 'Patients');
     await click(t, 'Deactivate');
-    expect(find.textContaining('disabled'), findsOneWidget);
+    expect(find.text('Disabled'), findsOneWidget);
     await click(t, 'Activate');
-    expect(find.textContaining('patient · active'), findsOneWidget);
+    expect(find.text('Active'), findsOneWidget);
     await press(t, find.byIcon(Icons.event_note));
     await click(t, 'Details');
     expect(find.textContaining('Patient: Lina'), findsOneWidget);
@@ -334,10 +339,12 @@ void main() {
     await t.pumpAndSettle();
     await click(t, 'Cancel');
     await click(t, 'Back');
-    expect(find.text('Dr. Rania · pending'), findsOneWidget);
+    expect(find.text('Dr. Rania'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
     await click(t, 'Cancel');
     await click(t, 'Confirm cancellation');
-    expect(find.text('Dr. Rania · cancelled'), findsOneWidget);
+    expect(find.text('Dr. Rania'), findsOneWidget);
+    expect(find.text('Cancelled'), findsOneWidget);
   });
 
   testWidgets(
@@ -396,7 +403,7 @@ void main() {
         );
     await click(t, 'Doctors');
     await click(t, 'Book');
-    await click(t, 'OK');
+    await click(t, 'Continue');
     await click(t, '09:00');
     await AppointmentService(firestore: db).bookAppointment(
       patientId: 'another',
@@ -410,7 +417,7 @@ void main() {
     expect((await db.collection('appointments').get()).docs, hasLength(1));
     await click(t, 'Back');
     await click(t, 'Book');
-    await click(t, 'OK');
+    await click(t, 'Continue');
     expect(find.text('No free times'), findsOneWidget);
     await click(t, 'Back');
   });

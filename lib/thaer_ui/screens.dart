@@ -12,6 +12,11 @@ import '../services/error_messages.dart';
 import '../services/slot_service.dart';
 import 'design.dart';
 
+part 'dashboard.dart';
+part 'booking.dart';
+part 'patient.dart';
+part 'records.dart';
+
 /// Role navigation and presentation for the optional Stage 2 UI.
 /// All mutations are delegated to the existing team services.
 class Clinic extends StatefulWidget {
@@ -71,20 +76,44 @@ class _ClinicState extends State<Clinic> {
   String when(DateTime value) =>
       value.toIso8601String().substring(0, 16).replaceFirst('T', ' ');
 
-  Widget button(String caption, Future<void> Function() action) => TextButton(
-    child: Text(caption),
-    onPressed: () async {
-      FocusManager.instance.primaryFocus?.unfocus();
-      try {
-        await action();
-      } catch (error) {
-        if (mounted) {
-          final messenger = ScaffoldMessenger.of(context);
-          messenger.showSnackBar(SnackBar(content: Text(errorMessage(error))));
-        }
+  Future<void> perform(Future<void> Function() action) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(errorMessage(error))));
       }
-    },
-  );
+    }
+  }
+
+  Widget button(String caption, Future<void> Function() action) {
+    final dangerAction = const {
+      'Reject',
+      'Cancel',
+      'Remove',
+      'Deactivate',
+    }.contains(caption);
+    final primaryAction = const {
+      'Accept',
+      'Reschedule',
+      'Complete visit',
+      'Book',
+    }.contains(caption);
+    return TextButton(
+      style: TextButton.styleFrom(
+        foregroundColor: dangerAction ? const Color(0xffb91c1c) : blueText,
+        backgroundColor: primaryAction ? pale : null,
+        side: dangerAction ? const BorderSide(color: Color(0xfffca5a5)) : null,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+      ),
+      onPressed: () => perform(action),
+      child: Text(caption),
+    );
+  }
 
   Future<void> edit(
     String title,
@@ -145,27 +174,46 @@ class _ClinicState extends State<Clinic> {
 
   Widget account(UserModel person) {
     final active = person.isActive;
-    return ClinicCard(
-      person.name,
-      '${person.role.name} · ${person.status.name} · ${person.email}',
-      [
-        if (!person.isAdmin)
-          button(
-            active ? 'Deactivate' : 'Activate',
-            () => accounts.setActive(person.id, !active),
-          ),
-        if (person.isDoctor) ...[
-          button('Edit', () => doctorForm(person)),
-          button(
-            'Remove',
-            () => edit(
-              'Remove ${person.name} and disable account?',
-              {},
-              (_) => accounts.removeDoctor(person.id),
+    return Panel(
+      margin: const EdgeInsets.fromLTRB(20, 6, 20, 8),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+      child: _stack([
+        Row(
+          children: [
+            Initials(person.name),
+            _space,
+            Expanded(
+              child: _stack([
+                Text(person.name, style: strong(14)),
+                Text(person.email, style: note(12)),
+              ]),
             ),
-          ),
-        ],
-      ],
+            Status(person.status.name),
+          ],
+        ),
+        smallGap,
+        Wrap(
+          spacing: 6,
+          children: [
+            if (!person.isAdmin)
+              button(
+                active ? 'Deactivate' : 'Activate',
+                () => accounts.setActive(person.id, !active),
+              ),
+            if (person.isDoctor) ...[
+              button('Edit', () => doctorForm(person)),
+              button(
+                'Remove',
+                () => edit(
+                  'Remove ${person.name} and disable account?',
+                  {},
+                  (_) => accounts.removeDoctor(person.id),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ]),
     );
   }
 
@@ -215,63 +263,41 @@ class _ClinicState extends State<Clinic> {
   }) async {
     final today = DateUtils.dateOnly(DateTime.now());
     final start = first != null && first.isAfter(today) ? first : today;
-    final day = await showDatePicker(
-      context: context,
-      initialDate: start,
-      firstDate: today,
-      lastDate: DateTime(start.year + 2),
+    final title = previous == null ? 'Book appointment' : 'Reschedule';
+    final day = await Navigator.of(context).push<DateTime>(
+      MaterialPageRoute(builder: (_) => _ChooseDay(title, name, start, today)),
     );
-    if (day == null) return;
+    if (day == null || !mounted) return;
     final open = await slots.onDay(doctor, day);
     if (!mounted) return;
-    final time = await showDialog<String>(
-      context: context,
-      builder: (picker) {
-        Widget option(String label, [String? result]) => SimpleDialogOption(
-          child: Text(label),
-          onPressed: () => Navigator.of(picker).pop(result),
-        );
-        return SimpleDialog(
-          title: Text(open.isEmpty ? 'No free times' : 'Choose a time'),
-          children: [
-            for (final value in open) option(value, value),
-            option('Back'),
-          ],
-        );
-      },
+    final time = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => _ChooseTime(name, day, open, (time, reason) async {
+          if (previous != null) {
+            await appointments.rescheduleAppointment(
+              appointmentId: previous.id,
+              newDate: day,
+              newTime: time,
+            );
+          } else {
+            await appointments.bookAppointment(
+              patientId: user.id,
+              doctorId: doctor,
+              date: day,
+              time: time,
+              reason: reason,
+            );
+          }
+        }, reschedule: previous != null),
+      ),
     );
-    if (time == null || !mounted) return;
-    final verb = previous == null ? 'Book' : 'Reschedule';
+    if (time == null || !mounted || index != 1) return;
     final date = day.toIso8601String().split('T').first;
-    await edit(
-      '$verb with $name · $date $time',
-      {if (previous == null) 'Reason': ''},
-      (values) async {
-        if (previous != null) {
-          await appointments.rescheduleAppointment(
-            appointmentId: previous.id,
-            newDate: day,
-            newTime: time,
-          );
-          return;
-        }
-        await appointments.bookAppointment(
-          patientId: user.id,
-          doctorId: doctor,
-          date: day,
-          time: time,
-          reason: values['Reason']!,
-        );
-        if (mounted && index == 1) {
-          setState(() {
-            receipt = '$name · $date $time';
-            doctors = slots.directory();
-          });
-          if (results.hasClients) results.jumpTo(0);
-        }
-      },
-      confirmLabel: previous == null ? 'Confirm booking' : 'Confirm new time',
-    );
+    setState(() {
+      receipt = '$name · $date $time';
+      doctors = slots.directory();
+    });
+    if (results.hasClients) results.jumpTo(0);
   }
 
   Widget directory() => FutureBuilder<List<(ClinicDoctor, DateTime?)>>(
@@ -298,7 +324,7 @@ class _ClinicState extends State<Clinic> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
             child: TextField(
               controller: search,
               onTapOutside: (_) =>
@@ -334,64 +360,19 @@ class _ClinicState extends State<Clinic> {
               padding: EdgeInsets.all(24),
               child: Center(child: Text('No matching doctors')),
             ),
-          for (final (d, next) in matches)
-            ClinicCard(
-              d.name,
-              next == null
-                  ? 'No working hours'
-                  : 'Next available · ${when(next)}',
-              [
-                button('View profile', () async {
-                  final book = await detail('Doctor profile', d.name, [
-                    if (d.bio.isNotEmpty) d.bio,
-                    '${d.experienceYears} years of experience',
-                    'Consultation fee: ${d.fee.toStringAsFixed(2)}',
-                    if (d.phoneNumber.isNotEmpty) d.phoneNumber,
-                    if (next != null) 'Next available: ${when(next)}',
-                  ], next == null ? null : 'Book appointment');
-                  if (book && mounted) {
-                    await choose(d.id, name: d.name, first: next);
-                  }
-                }),
-                if (next != null)
-                  button('Book', () => choose(d.id, name: d.name, first: next)),
-              ],
+          if (matches.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+              child: Text(
+                "${matches.length} ${matches.length == 1 ? 'doctor' : 'doctors'}",
+                style: strong(15),
+              ),
             ),
+          for (final (d, next) in matches) doctorCard(d, next),
         ],
       );
     },
   );
-
-  Future<void> history(String id) async {
-    final past = await appointments.visits(id);
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (page) => AlertDialog(
-        title: const Text('Past visits'),
-        scrollable: true,
-        content: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (past.isEmpty) const Text('No past visits'),
-            for (final record in past)
-              ListTile(
-                title: Text(
-                  '${record.visitDate.toIso8601String().split('T').first} ${record.visitTime}',
-                ),
-                subtitle: Text('${record.reason}\n${record.doctorNotes}'),
-              ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(page).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget appointment(AppointmentModel a) {
     final contactId = user.isDoctor ? a.patientId : a.doctorId;
@@ -405,120 +386,83 @@ class _ClinicState extends State<Clinic> {
             (s.connectionState == ConnectionState.waiting
                 ? '…'
                 : 'Unavailable');
-        return ClinicCard(
-          '$display · ${a.status.name}',
-          '${when(a.dateTime)} · ${a.reason}',
-          [
-            button('Details', () async {
-              final patient = user.isAdmin
-                  ? await db.collection('users').doc(a.patientId).get()
-                  : null;
-              if (!mounted) return;
-              await detail('Appointment details', when(a.dateTime), [
-                if (patient != null)
-                  'Patient: ${patient.data()?['name'] ?? 'Unavailable'}',
-                '${user.isDoctor ? 'Patient' : 'Doctor'}: ${s.data?.data()?['name'] ?? 'Unavailable'}',
-                'Status: ${a.status.name}',
-                if (a.reason.isNotEmpty) 'Reason: ${a.reason}',
-              ], null);
-            }),
-            if (user.isDoctor) ...[
-              if (s.hasData)
-                button('Patient info', () async {
-                  final data = s.data!.data();
-                  await detail('Patient info', data?['name'] ?? 'Unavailable', [
-                    data?['phoneNumber'] ?? '',
-                    data?['email'] ?? '',
-                  ], null);
-                }),
-
-              button('Past visits', () => history(a.patientId)),
-              if (a.status == AppointmentStatus.pending)
-                for (final choice in [
-                  ('Accept', AppointmentStatus.confirmed),
-                  ('Reject', AppointmentStatus.rejected),
-                ])
+        return Panel(
+          margin: const EdgeInsets.fromLTRB(20, 6, 20, 8),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 9),
+          child: _stack([
+            Row(
+              children: [
+                Initials(display, size: 50),
+                _space,
+                Expanded(
+                  child: _stack([
+                    Text(display, style: strong(15)),
+                    Text(
+                      user.isDoctor ? 'Patient' : 'MediBook Clinic',
+                      style: note(12),
+                    ),
+                  ]),
+                ),
+                Status(a.status.name),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _dateStrip(context, a),
+            if (a.reason.isNotEmpty) ...[
+              smallGap,
+              Text(a.reason, style: note()),
+            ],
+            smallGap,
+            Wrap(
+              spacing: 6,
+              children: [
+                button('Details', () => visitDetail(a, display)),
+                if (user.isDoctor) ...[
+                  if (s.hasData)
+                    button('Patient info', () => personDetail(display, person)),
+                  button('Past visits', () => history(a.patientId)),
+                  if (a.status == AppointmentStatus.pending)
+                    for (final choice in [
+                      ('Accept', AppointmentStatus.confirmed),
+                      ('Reject', AppointmentStatus.rejected),
+                    ])
+                      button(
+                        choice.$1,
+                        () => appointments.updateStatus(a.id, choice.$2),
+                      ),
+                  if (a.status == AppointmentStatus.confirmed &&
+                      !a.dateTime.isAfter(DateTime.now()))
+                    button(
+                      'Complete visit',
+                      () => edit(
+                        'Save visit',
+                        {'Doctor notes': ''},
+                        (notes) => appointments.updateStatus(
+                          a.id,
+                          AppointmentStatus.completed,
+                          doctorNotes: notes['Doctor notes'],
+                        ),
+                      ),
+                    ),
+                ],
+                if (a.canBeChanged && user.isPatient)
                   button(
-                    choice.$1,
-                    () => appointments.updateStatus(a.id, choice.$2),
-                  ),
-              if (a.status == AppointmentStatus.confirmed &&
-                  !a.dateTime.isAfter(DateTime.now()))
-                button(
-                  'Complete visit',
-                  () => edit(
-                    'Save visit',
-                    {'Doctor notes': ''},
-                    (notes) => appointments.updateStatus(
-                      a.id,
-                      AppointmentStatus.completed,
-                      doctorNotes: notes['Doctor notes'],
+                    'Reschedule',
+                    () => choose(
+                      a.doctorId,
+                      name: display,
+                      first: a.dateTime,
+                      previous: a,
                     ),
                   ),
-                ),
-            ],
-            if (a.canBeChanged && user.isPatient)
-              button(
-                'Reschedule',
-                () => choose(
-                  a.doctorId,
-                  name: display,
-                  first: a.dateTime,
-                  previous: a,
-                ),
-              ),
-            if (a.canBeChanged)
-              button(
-                'Cancel',
-                () => edit(
-                  'Cancel appointment on ${when(a.dateTime)}?',
-                  {},
-                  (_) => appointments.cancelAppointment(a.id),
-                  confirmLabel: 'Confirm cancellation',
-                ),
-              ),
-          ],
+                if (a.canBeChanged)
+                  button('Cancel', () => confirmCancel(a, display)),
+              ],
+            ),
+          ]),
         );
       },
     );
-  }
-
-  Future<bool> detail(
-    String title,
-    String heading,
-    List<String> lines,
-    String? action,
-  ) async {
-    return await Navigator.of(context).push<bool>(
-          MaterialPageRoute(
-            settings: RouteSettings(
-              name:
-                  '/${user.role.name}/${title.toLowerCase().replaceAll(' ', '-')}',
-            ),
-            builder: (page) => Scaffold(
-              appBar: AppBar(title: Text(title)),
-              body: SafeArea(
-                child: ListView(
-                  children: [
-                    Center(
-                      child: SizedBox(
-                        width: 680,
-                        child: ClinicCard(heading, lines.join('\n\n'), [
-                          if (action != null)
-                            FilledButton(
-                              onPressed: () => Navigator.pop(page, true),
-                              child: Text(action),
-                            ),
-                        ]),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ) ??
-        false;
   }
 
   Future<void> period([AvailabilityModel? old]) async {
@@ -609,65 +553,12 @@ class _ClinicState extends State<Clinic> {
     ],
   );
 
-  Widget dashboard() {
-    if (user.isAdmin) {
-      return FutureBuilder<DashboardStats>(
-        future: admin.getDashboardStats(),
-        builder: (_, snapshot) {
-          if (snapshot.hasError) {
-            return Center(child: Text(errorMessage(snapshot.error!)));
-          }
-          final stats = snapshot.data;
-          if (stats == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          String count(int n, String noun) => '$n $noun${n == 1 ? '' : 's'}';
-          return overview(
-            "${count(stats.appointmentsToday, 'appointment')} today",
-            [
-              count(stats.patients, 'patient'),
-              count(stats.activeDoctors, 'active doctor'),
-              "${count(stats.appointments, 'total booking')} · ${stats.pending} pending",
-              '${stats.confirmed} confirmed · ${stats.completed} completed',
-              '${stats.cancelled} cancelled or rejected',
-            ],
-            stats: stats,
-          );
-        },
-      );
-    }
-    return StreamBuilder<List<AppointmentModel>>(
-      stream: bookings,
-      builder: (_, snapshot) {
-        if (snapshot.hasError) {
-          return Center(child: Text(errorMessage(snapshot.error!)));
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final upcoming = snapshot.data!.where((a) => a.isUpcoming).toList()
-          ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
-        final pending = snapshot.data!
-            .where((a) => a.status == AppointmentStatus.pending)
-            .length;
-        return overview(
-          upcoming.isEmpty
-              ? 'No upcoming visits'
-              : 'Next visit · ${when(upcoming.first.dateTime)}',
-          [
-            if (upcoming.isNotEmpty) 'Status: ${upcoming.first.status.name}',
-            '${upcoming.length} upcoming · $pending pending',
-          ],
-        );
-      },
-    );
-  }
-
   List<(String, IconData)> get pages => [
     ('Home', Icons.home_outlined),
     if (user.isPatient) ...[
       ('Doctors', Icons.groups_outlined),
-      ('My visits', Icons.event_note),
+      ('Bookings', Icons.event_note),
+      ('Profile', Icons.person_outline),
     ] else if (user.isDoctor) ...[
       ('Requests', Icons.inbox_outlined),
       ('Schedule', Icons.date_range),
@@ -685,75 +576,15 @@ class _ClinicState extends State<Clinic> {
       todayOnly = false;
     }
     index = i;
-    if (user.isPatient && i == 1) doctors = slots.directory();
+    if (user.isPatient && (i == 0 || i == 1)) doctors = slots.directory();
     if (user.isDoctor && pages[i].$1 == 'Hours') {
       hours = availability.watchAvailability(user.id);
     }
   });
-  Widget overview(
-    String title,
-    List<String> lines, {
-    DashboardStats? stats,
-  }) => ListView(
-    padding: const EdgeInsets.symmetric(vertical: 12),
-    children: [
-      Container(
-        margin: const EdgeInsets.all(16),
-        padding: const EdgeInsets.all(22),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primaryContainer,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Hello, ${user.name}',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 16),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            for (final line in lines) Text(line),
-          ],
-        ),
-      ),
-      for (final (i, page) in pages.indexed.skip(1))
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-          child: ListTile(
-            leading: Icon(page.$2),
-            title: Text(page.$1),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => select(i),
-          ),
-        ),
-      if (stats != null)
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-          child: ListTile(
-            leading: const Icon(Icons.bar_chart),
-            title: const Text('Statistics'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => detail(
-              'Statistics',
-              'Bookings created in the last 7 days',
-              [
-                for (final day in stats.lastSevenDays.entries)
-                  '${when(day.key).split(' ').first}   ·   ${day.value}',
-                'Cancelled or rejected: ${(100 * stats.cancellationRate).toStringAsFixed(1)}% of all bookings',
-                'Doctors: ${stats.doctors} · Admins: ${stats.admins}',
-                'Disabled accounts: ${stats.disabledUsers}',
-              ],
-              null,
-            ),
-          ),
-        ),
-    ],
-  );
-
   Widget content() => switch (pages[index].$1) {
     'Doctors' when user.isPatient => directory(),
-    'My visits' => list(bookings, appointment),
+    'Profile' => profile(),
+    'Bookings' when user.isPatient => list(bookings, appointment),
     'Requests' => list(requests, appointment),
     'Schedule' => Column(
       children: [
@@ -788,28 +619,54 @@ class _ClinicState extends State<Clinic> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 760;
+    final pageTitle = switch (pages[index].$1) {
+      'Doctors' => user.isPatient ? 'Our doctors' : 'Doctors',
+      'Bookings' when user.isPatient => 'My appointments',
+      'Schedule' => 'My schedule',
+      'Hours' => 'Days & hours',
+      _ => pages[index].$1,
+    };
     return PopScope(
       canPop: index == 0,
       onPopInvokedWithResult: (popped, result) {
         if (!popped) select(0);
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(index == 0 ? 'MediBook' : pages[index].$1),
-          actions: [
-            if (user.isPatient && index == 1)
-              IconButton(
-                onPressed: () => select(1),
-                icon: const Icon(Icons.refresh),
-                tooltip: 'Refresh doctors',
+        appBar: index == 0
+            ? null
+            : AppBar(
+                title: Text(pageTitle),
+                leadingWidth: 70,
+                toolbarHeight: 138,
+                leading: Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: Center(
+                    child: RoundAction(
+                      Icons.chevron_left,
+                      'Home',
+                      () => select(0),
+                    ),
+                  ),
+                ),
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 16),
+                    child: user.isPatient && index == 1
+                        ? RoundAction(
+                            Icons.refresh,
+                            'Refresh doctors',
+                            () => select(1),
+                          )
+                        : user.isPatient && index == 2
+                        ? RoundAction(Icons.add, 'New booking', () => select(1))
+                        : RoundAction(
+                            Icons.logout,
+                            'Sign out',
+                            widget.onLogout ?? () => AuthService().logout(),
+                          ),
+                  ),
+                ],
               ),
-            IconButton(
-              onPressed: widget.onLogout ?? () => AuthService().logout(),
-              icon: const Icon(Icons.logout),
-              tooltip: 'Sign out',
-            ),
-          ],
-        ),
         body: SafeArea(
           child: Row(
             children: [
@@ -842,8 +699,7 @@ class _ClinicState extends State<Clinic> {
             : NavigationBar(
                 selectedIndex: index,
                 onDestinationSelected: select,
-                labelBehavior:
-                    NavigationDestinationLabelBehavior.onlyShowSelected,
+                labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                 destinations: [
                   for (final page in pages)
                     NavigationDestination(icon: Icon(page.$2), label: page.$1),
