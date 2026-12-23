@@ -10,7 +10,6 @@ void main() {
   };
   final output = StringBuffer("""
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:doctor_appointment_booking/thaer_ui/main.dart' as preview;
@@ -31,7 +30,7 @@ Future<void> loadPreviewFonts() async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadPreviewFonts();
-  await preview.main();
+  preview.main();
 }''');
   final file = File('build/thaer_ui/preview.dart');
   file.parent.createSync(recursive: true);

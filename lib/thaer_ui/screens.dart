@@ -15,9 +15,17 @@ import 'design.dart';
 /// Role navigation and presentation for the optional Stage 2 UI.
 /// All mutations are delegated to the existing team services.
 class Clinic extends StatefulWidget {
-  const Clinic({required this.user, this.firestore, super.key});
+  const Clinic({
+    required this.user,
+    this.firestore,
+    this.onLogout,
+    this.accountService,
+    super.key,
+  });
   final UserModel user;
   final FirebaseFirestore? firestore;
+  final VoidCallback? onLogout;
+  final AccountService? accountService;
   @override
   State<Clinic> createState() => _ClinicState();
 }
@@ -27,13 +35,13 @@ class _ClinicState extends State<Clinic> {
   late final db = widget.firestore ?? FirebaseFirestore.instance;
   late final slots = SlotService(firestore: db);
   late final appointments = AppointmentService(firestore: db);
-  late final accounts = AccountService(firestore: db);
+  late final accounts = widget.accountService ?? AccountService(firestore: db);
   late final availability = AvailabilityService(firestore: db);
   late final admin = AdminService(firestore: db);
   late final patients = admin.watchUsers(role: UserRole.patient);
   late final staff = admin.watchUsers(role: UserRole.doctor);
   late final allVisits = admin.watchAllAppointments();
-  late final hours = availability.watchAvailability(user.id);
+  late Stream<List<AvailabilityModel>> hours;
   late final requests = bookings.map(
     (items) =>
         items.where((a) => a.status == AppointmentStatus.pending).toList(),
@@ -43,6 +51,18 @@ class _ClinicState extends State<Clinic> {
         items.where((a) => a.status != AppointmentStatus.pending).toList(),
   );
   int index = 0;
+  final search = TextEditingController();
+  final results = ScrollController();
+  String? receipt;
+  bool todayOnly = false;
+
+  @override
+  void dispose() {
+    search.dispose();
+    results.dispose();
+    super.dispose();
+  }
+
   late final bookings = user.isDoctor
       ? appointments.watchDoctorAppointments(user.id)
       : appointments.watchPatientAppointments(user.id);
@@ -54,6 +74,7 @@ class _ClinicState extends State<Clinic> {
   Widget button(String caption, Future<void> Function() action) => TextButton(
     child: Text(caption),
     onPressed: () async {
+      FocusManager.instance.primaryFocus?.unfocus();
       try {
         await action();
       } catch (error) {
@@ -68,8 +89,9 @@ class _ClinicState extends State<Clinic> {
   Future<void> edit(
     String title,
     Map<String, String> fields,
-    Future<void> Function(Map<String, String>) save,
-  ) async {
+    Future<void> Function(Map<String, String>) save, {
+    String? confirmLabel,
+  }) async {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
@@ -82,7 +104,7 @@ class _ClinicState extends State<Clinic> {
           content: SizedBox(
             width: 380,
             child: ClinicForm(
-              label: title,
+              label: confirmLabel ?? title,
               fields: fields,
               save: (input) async {
                 await save(input);
@@ -95,11 +117,17 @@ class _ClinicState extends State<Clinic> {
     );
   }
 
-  Widget list<T>(Stream<List<T>> source, Widget Function(T) render) {
+  Widget list<T>(
+    Stream<List<T>> source,
+    Widget Function(T) render, {
+    bool Function(T)? visible,
+  }) {
     return StreamBuilder<List<T>>(
       stream: source,
       builder: (_, data) {
-        final items = data.data;
+        final items = visible == null
+            ? data.data
+            : data.data?.where(visible).toList();
         if (data.hasError) {
           return Center(child: Text(errorMessage(data.error!)));
         }
@@ -234,9 +262,15 @@ class _ClinicState extends State<Clinic> {
           time: time,
           reason: values['Reason']!,
         );
-        // Refresh this screen only after a successful booking.
-        if (mounted && index == 1) select(1);
+        if (mounted && index == 1) {
+          setState(() {
+            receipt = '$name · $date $time';
+            doctors = slots.directory();
+          });
+          if (results.hasClients) results.jumpTo(0);
+        }
       },
+      confirmLabel: previous == null ? 'Confirm booking' : 'Confirm new time',
     );
   }
 
@@ -253,9 +287,54 @@ class _ClinicState extends State<Clinic> {
       if (entries.isEmpty) {
         return const Center(child: Text('No doctors available'));
       }
+      final query = search.text.trim().toLowerCase();
+      final matches = entries.where((entry) {
+        final doctor = entry.$1;
+        return doctor.name.toLowerCase().contains(query) ||
+            doctor.bio.toLowerCase().contains(query);
+      }).toList();
       return ListView(
+        controller: results,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
-          for (final (d, next) in entries)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: TextField(
+              controller: search,
+              onTapOutside: (_) =>
+                  FocusManager.instance.primaryFocus?.unfocus(),
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                labelText: 'Search doctors',
+                hintText: 'Name or specialty',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: search.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.clear),
+                        onPressed: () => setState(search.clear),
+                      ),
+              ),
+              onChanged: (_) => setState(() {
+                receipt = null;
+              }),
+            ),
+          ),
+          if (receipt != null)
+            ClinicCard('Request sent · pending', receipt!, [
+              TextButton.icon(
+                onPressed: () => select(2),
+                icon: const Icon(Icons.event_available),
+                label: const Text('View appointments'),
+              ),
+            ]),
+          if (matches.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: Text('No matching doctors')),
+            ),
+          for (final (d, next) in matches)
             ClinicCard(
               d.name,
               next == null
@@ -381,7 +460,12 @@ class _ClinicState extends State<Clinic> {
             if (a.canBeChanged && user.isPatient)
               button(
                 'Reschedule',
-                () => choose(a.doctorId, name: display, previous: a),
+                () => choose(
+                  a.doctorId,
+                  name: display,
+                  first: a.dateTime,
+                  previous: a,
+                ),
               ),
             if (a.canBeChanged)
               button(
@@ -390,6 +474,7 @@ class _ClinicState extends State<Clinic> {
                   'Cancel appointment on ${when(a.dateTime)}?',
                   {},
                   (_) => appointments.cancelAppointment(a.id),
+                  confirmLabel: 'Confirm cancellation',
                 ),
               ),
           ],
@@ -416,8 +501,8 @@ class _ClinicState extends State<Clinic> {
                 child: ListView(
                   children: [
                     Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 680),
+                      child: SizedBox(
+                        width: 680,
                         child: ClinicCard(heading, lines.join('\n\n'), [
                           if (action != null)
                             FilledButton(
@@ -471,8 +556,30 @@ class _ClinicState extends State<Clinic> {
           ),
         );
         await availability.saveWeek(user.id, week);
+        if (old != null && mounted) await showSavedHours(old.id);
       },
     );
+  }
+
+  // Display the stored time, since an edit replaces the weekly schedule.
+  Future<void> showSavedHours(String id) async {
+    String message = 'Hours submitted. Reopen Hours to check the saved time.';
+    try {
+      final saved = await db.collection('availability').doc(id).get();
+      final data = saved.data();
+      if (data != null && data['doctorId'] == user.id) {
+        final period = AvailabilityModel.fromMap(id, data);
+        message =
+            'Saved ${period.dayName} · ${period.startTime} – ${period.endTime}';
+      }
+    } on FirebaseException {
+      // A failed read after a successful save should not prompt a second write.
+    }
+    if (!mounted) return;
+    setState(() => hours = availability.watchAvailability(user.id));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget workingHours() => Column(
@@ -514,13 +621,18 @@ class _ClinicState extends State<Clinic> {
           if (stats == null) {
             return const Center(child: CircularProgressIndicator());
           }
-          return overview('${stats.appointmentsToday} appointments today', [
-            '${stats.patients} patients',
-            '${stats.activeDoctors} active doctors',
-            '${stats.appointments} total bookings · ${stats.pending} pending',
-            '${stats.confirmed} confirmed · ${stats.completed} completed',
-            '${stats.cancelled} cancelled or rejected',
-          ]);
+          String count(int n, String noun) => '$n $noun${n == 1 ? '' : 's'}';
+          return overview(
+            "${count(stats.appointmentsToday, 'appointment')} today",
+            [
+              count(stats.patients, 'patient'),
+              count(stats.activeDoctors, 'active doctor'),
+              "${count(stats.appointments, 'total booking')} · ${stats.pending} pending",
+              '${stats.confirmed} confirmed · ${stats.completed} completed',
+              '${stats.cancelled} cancelled or rejected',
+            ],
+            stats: stats,
+          );
         },
       );
     }
@@ -567,10 +679,22 @@ class _ClinicState extends State<Clinic> {
     ],
   ];
   void select(int i) => setState(() {
+    if (i != index) {
+      search.clear();
+      receipt = null;
+      todayOnly = false;
+    }
     index = i;
     if (user.isPatient && i == 1) doctors = slots.directory();
+    if (user.isDoctor && pages[i].$1 == 'Hours') {
+      hours = availability.watchAvailability(user.id);
+    }
   });
-  Widget overview(String title, List<String> lines) => ListView(
+  Widget overview(
+    String title,
+    List<String> lines, {
+    DashboardStats? stats,
+  }) => ListView(
     padding: const EdgeInsets.symmetric(vertical: 12),
     children: [
       Container(
@@ -603,6 +727,27 @@ class _ClinicState extends State<Clinic> {
             onTap: () => select(i),
           ),
         ),
+      if (stats != null)
+        Card(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+          child: ListTile(
+            leading: const Icon(Icons.bar_chart),
+            title: const Text('Statistics'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => detail(
+              'Statistics',
+              'Bookings created in the last 7 days',
+              [
+                for (final day in stats.lastSevenDays.entries)
+                  '${when(day.key).split(' ').first}   ·   ${day.value}',
+                'Cancelled or rejected: ${(100 * stats.cancellationRate).toStringAsFixed(1)}% of all bookings',
+                'Doctors: ${stats.doctors} · Admins: ${stats.admins}',
+                'Disabled accounts: ${stats.disabledUsers}',
+              ],
+              null,
+            ),
+          ),
+        ),
     ],
   );
 
@@ -610,7 +755,24 @@ class _ClinicState extends State<Clinic> {
     'Doctors' when user.isPatient => directory(),
     'My visits' => list(bookings, appointment),
     'Requests' => list(requests, appointment),
-    'Schedule' => list(schedule, appointment),
+    'Schedule' => Column(
+      children: [
+        FilterChip(
+          label: const Text('Today only'),
+          selected: todayOnly,
+          onSelected: (value) => setState(() => todayOnly = value),
+        ),
+        Expanded(
+          child: list<AppointmentModel>(
+            schedule,
+            appointment,
+            visible: todayOnly
+                ? (a) => DateUtils.isSameDay(a.dateTime, DateTime.now())
+                : null,
+          ),
+        ),
+      ],
+    ),
     'Hours' => workingHours(),
     'Patients' => list(patients, account),
     'Doctors' => Column(
@@ -642,7 +804,7 @@ class _ClinicState extends State<Clinic> {
                 tooltip: 'Refresh doctors',
               ),
             IconButton(
-              onPressed: () => AuthService().logout(),
+              onPressed: widget.onLogout ?? () => AuthService().logout(),
               icon: const Icon(Icons.logout),
               tooltip: 'Sign out',
             ),

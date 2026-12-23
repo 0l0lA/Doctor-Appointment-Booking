@@ -11,66 +11,117 @@ import 'design.dart';
 import 'screens.dart';
 
 /// Optional entry point for the Stage 2 screens.
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  runApp(const BookingApp());
-}
-
-class BookingApp extends StatelessWidget {
-  const BookingApp({super.key});
-
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'MediBook',
-    theme: clinicTheme(),
-    home: StreamBuilder<User?>(
-      stream: FirebaseAuth.instance.authStateChanges(),
-      builder: (context, auth) {
-        if (auth.hasError) return SessionNotice(errorMessage(auth.error!));
-        if (auth.connectionState == ConnectionState.waiting) {
-          return const Loading();
-        }
-        final id = auth.data?.uid;
-        if (id == null) return const Welcome();
-        return ProfileScreen(key: ValueKey(id), id: id);
+  runApp(
+    Startup(
+      initialize: () async {
+        await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform,
+        );
+        return const BookingApp();
       },
     ),
   );
 }
 
-/// Listen for activation, role changes and the profile created during sign-up.
-class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key, required this.id});
-  final String id;
+class Startup extends StatefulWidget {
+  const Startup({super.key, required this.initialize});
+  final Future<Widget> Function() initialize;
+  @override
+  State<Startup> createState() => _StartupState();
+}
+
+class _StartupState extends State<Startup> {
+  late Future<Widget> ready = widget.initialize();
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Widget>(
+    future: ready,
+    builder: (context, state) {
+      if (state.hasData) return state.requireData;
+      if (!state.hasError) return _app(const Loading());
+      return _app(
+        Scaffold(
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Brand(),
+                const Text('Could not start MediBook.'),
+                FilledButton(
+                  onPressed: () {
+                    final next = widget.initialize();
+                    setState(() {
+                      ready = next;
+                    });
+                  },
+                  child: const Text('Try again'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+// A different session or role must discard all earlier detail routes and dialogs.
+Widget _app(Widget home, {Key? key}) =>
+    MaterialApp(key: key, title: 'MediBook', theme: clinicTheme(), home: home);
+
+class BookingApp extends StatelessWidget {
+  const BookingApp({super.key, this.auth, this.firestore});
+  final FirebaseAuth? auth;
+  final FirebaseFirestore? firestore;
+
   @override
   Widget build(BuildContext context) {
-    final records = FirebaseFirestore.instance.collection('users');
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: records.doc(id).snapshots(),
-      builder: (context, profile) {
-        if (profile.hasError) {
-          return SessionNotice(errorMessage(profile.error!));
+    final identity = auth ?? FirebaseAuth.instance;
+    final db = firestore ?? FirebaseFirestore.instance;
+    final service = AuthService(auth: identity, firestore: db);
+    Widget notice(String message) =>
+        _app(SessionNotice(message, onLogout: service.logout));
+    return StreamBuilder<User?>(
+      stream: identity.authStateChanges(),
+      builder: (context, session) {
+        if (session.hasError) return notice(errorMessage(session.error!));
+        if (session.connectionState == ConnectionState.waiting) {
+          return _app(const Loading());
         }
-        if (profile.connectionState == ConnectionState.waiting) {
-          return const Loading();
+        final uid = session.data?.uid;
+        if (uid == null) {
+          return _app(
+            Welcome(service: service),
+            key: const ValueKey('signed-out'),
+          );
         }
-        final data = profile.data?.data();
-        if (data == null) {
-          return const SessionNotice('Waiting for account profile…');
-        }
-        final current = UserModel.fromMap(id, data);
-        if (!current.isActive) {
-          return const SessionNotice('Account unavailable');
-        }
-        return Clinic(key: ValueKey(current.role), user: current);
+        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          key: ValueKey(uid),
+          stream: db.collection('users').doc(uid).snapshots(),
+          builder: (context, profile) {
+            if (profile.hasError) return notice(errorMessage(profile.error!));
+            if (profile.connectionState == ConnectionState.waiting) {
+              return _app(const Loading());
+            }
+            final data = profile.data?.data();
+            if (data == null) return notice('Waiting for account profile…');
+            final user = UserModel.fromMap(uid, data);
+            if (!user.isActive) return notice('Account unavailable');
+            return _app(
+              Clinic(user: user, firestore: db, onLogout: service.logout),
+              key: ValueKey((uid, user.role)),
+            );
+          },
+        );
       },
     );
   }
 }
 
 class SessionNotice extends StatelessWidget {
-  const SessionNotice(this.message, {super.key});
+  const SessionNotice(this.message, {super.key, required this.onLogout});
+  final VoidCallback onLogout;
   final String message;
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -79,10 +130,7 @@ class SessionNotice extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(message),
-          TextButton(
-            onPressed: () => AuthService().logout(),
-            child: const Text('Sign out'),
-          ),
+          TextButton(onPressed: onLogout, child: const Text('Sign out')),
         ],
       ),
     ),
@@ -105,7 +153,8 @@ class Loading extends StatelessWidget {
 enum _Mode { login, register, reset }
 
 class Login extends StatefulWidget {
-  const Login({super.key});
+  const Login({super.key, this.service});
+  final AuthService? service;
   @override
   State<Login> createState() => _LoginState();
 }
@@ -115,7 +164,7 @@ class _LoginState extends State<Login> {
   void show(_Mode next) => setState(() => mode = next);
 
   Future<void> submit(Map<String, String> input) async {
-    final service = AuthService();
+    final service = widget.service ?? AuthService();
     final email = input['Email']!.trim();
     switch (mode) {
       case _Mode.login:
@@ -200,7 +249,8 @@ class _LoginState extends State<Login> {
 }
 
 class Welcome extends StatefulWidget {
-  const Welcome({super.key});
+  const Welcome({super.key, this.service});
+  final AuthService? service;
   @override
   State<Welcome> createState() => _WelcomeState();
 }
@@ -209,7 +259,7 @@ class _WelcomeState extends State<Welcome> {
   bool started = false;
   @override
   Widget build(BuildContext context) => started
-      ? const Login()
+      ? Login(service: widget.service)
       : Scaffold(
           body: SafeArea(
             child: Center(

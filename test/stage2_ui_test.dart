@@ -93,7 +93,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('No records yet'), findsOneWidget);
         } else {
-          expect(find.textContaining('1 active doctors'), findsOneWidget);
+          expect(find.text('1 active doctor'), findsOneWidget);
           await tap('Doctors');
           expect(find.text('Sam'), findsOneWidget);
           await tap('Add doctor');
@@ -103,7 +103,7 @@ void main() {
       });
     }
   }
-  testWidgets('A patient books, reviews and cancels a free slot', (
+  testWidgets('A patient books, reviews, moves and cancels a visit', (
     tester,
   ) async {
     final db = FakeFirebaseFirestore();
@@ -151,11 +151,18 @@ void main() {
     expect((await db.collection('slots').get()).docs, hasLength(1));
     expect(find.byType(SnackBar), findsNothing);
     expect(find.textContaining('09:30'), findsOneWidget);
-    await press(find.byIcon(Icons.event_note));
+    expect(find.text('Request sent · pending'), findsOneWidget);
+    await press(find.text('View appointments'));
     await press(find.text('Details'));
     expect(find.textContaining('Reason: Follow-up'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    await press(find.text('Reschedule'));
+    await press(find.text('OK'));
+    await press(find.text('09:30'));
+    await press(find.byType(FilledButton));
+    expect(find.textContaining('09:30'), findsOneWidget);
+    expect((await db.collection('slots').get()).docs, hasLength(1));
     await press(find.text('Cancel'));
     await press(find.byType(FilledButton));
     expect(find.textContaining('cancelled'), findsOneWidget);
