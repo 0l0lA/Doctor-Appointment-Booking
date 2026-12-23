@@ -13,23 +13,26 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(theme: clinicTheme(), home: const Welcome()),
     );
-    await tester.tap(find.text('Get started'));
+    await tester.ensureVisible(find.text('Skip').first);
+    await tester.tap(find.text('Skip').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Forgot password?'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'bad');
+    await tester.ensureVisible(find.text('Send reset link'));
     await tester.tap(find.text('Send reset link'));
     await tester.pump();
     expect(find.text('Enter a valid email'), findsOneWidget);
+    await tester.ensureVisible(find.text('Back to sign in'));
     await tester.tap(find.text('Back to sign in'));
     await tester.pumpAndSettle();
     expect(find.text('Sign in'), findsOneWidget);
   });
   for (final role in UserRole.values) {
-    for (final width in [360.0, 1100.0]) {
+    for (final width in [360.0, 402.0, 1100.0]) {
       testWidgets('${role.name} navigation at $width', (tester) async {
         tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(width, 760);
+        tester.view.physicalSize = Size(width, width == 402 ? 874 : 760);
         addTearDown(tester.view.reset);
         final db = FakeFirebaseFirestore();
         final user = UserModel.fromMap('me', {
@@ -52,7 +55,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Hello, Tala'), findsOneWidget);
+        expect(
+          find.text(role == UserRole.admin ? 'Overview' : 'Tala'),
+          findsOneWidget,
+        );
         expect(
           find.byType(width < 760 ? NavigationBar : NavigationRail),
           findsOneWidget,
@@ -93,7 +99,8 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('No records yet'), findsOneWidget);
         } else {
-          expect(find.text('1 active doctor'), findsOneWidget);
+          expect(find.text('Active doctors'), findsOneWidget);
+          expect(find.text('1'), findsWidgets);
           await tap('Doctors');
           expect(find.text('Sam'), findsOneWidget);
           await tap('Add doctor');
@@ -144,7 +151,7 @@ void main() {
 
     await press(find.text('Doctors').first);
     await press(find.text('Book'));
-    await press(find.text('OK'));
+    await press(find.text('Continue'));
     await press(find.text('09:00'));
     await tester.enterText(find.byType(TextFormField), 'Follow-up');
     await press(find.byType(FilledButton));
@@ -158,14 +165,14 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     await press(find.text('Reschedule'));
-    await press(find.text('OK'));
+    await press(find.text('Continue'));
     await press(find.text('09:30'));
     await press(find.byType(FilledButton));
     expect(find.textContaining('09:30'), findsOneWidget);
     expect((await db.collection('slots').get()).docs, hasLength(1));
     await press(find.text('Cancel'));
     await press(find.byType(FilledButton));
-    expect(find.textContaining('cancelled'), findsOneWidget);
+    expect(find.text('Cancelled'), findsOneWidget);
     expect((await db.collection('slots').get()).docs, isEmpty);
     expect(find.byType(SnackBar), findsNothing);
     await press(find.byIcon(Icons.groups_outlined));

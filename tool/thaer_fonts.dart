@@ -5,7 +5,11 @@ import 'dart:io';
 
 void main() {
   const families = {
-    'Poppins': ['poppins-Poppins-Regular.ttf', 'poppins-Poppins-SemiBold.ttf'],
+    'Poppins': [
+      'poppins-Poppins-Regular.ttf',
+      'poppins-Poppins-SemiBold.ttf',
+      'poppins-Poppins-Bold.ttf',
+    ],
     'Cairo': ['cairo-Cairo.ttf'],
   };
   final output = StringBuffer("""
