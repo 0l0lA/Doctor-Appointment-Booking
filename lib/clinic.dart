@@ -52,8 +52,10 @@ class _ClinicState extends State<Clinic> {
   Future<void> run(Future<void> Function() action) async {
     try {
       await action();
-      if (mounted && user.isPatient) {
-        setState(() => doctors = slots.directory());
+      if (mounted && user.isPatient && index == 1) {
+        setState(() {
+          doctors = slots.directory();
+        });
       }
     } catch (e) {
       if (mounted) {

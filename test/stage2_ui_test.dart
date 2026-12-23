@@ -123,7 +123,7 @@ void main() {
             doctorId: 'd',
             dayOfWeek: tomorrow.weekday,
             startTime: '09:00',
-            endTime: '09:30',
+            endTime: '10:00',
           ).toMap(),
         );
     await tester.pumpWidget(
@@ -149,6 +149,8 @@ void main() {
     await tester.enterText(find.byType(TextFormField), 'Follow-up');
     await press(find.byType(FilledButton));
     expect((await db.collection('slots').get()).docs, hasLength(1));
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.textContaining('09:30'), findsOneWidget);
     await press(find.byIcon(Icons.event_note));
     await press(find.text('Details'));
     expect(find.textContaining('Reason: Follow-up'), findsOneWidget);
@@ -158,5 +160,8 @@ void main() {
     await press(find.byType(FilledButton));
     expect(find.textContaining('cancelled'), findsOneWidget);
     expect((await db.collection('slots').get()).docs, isEmpty);
+    expect(find.byType(SnackBar), findsNothing);
+    await press(find.byIcon(Icons.groups_outlined));
+    expect(find.textContaining('09:00'), findsOneWidget);
   });
 }
