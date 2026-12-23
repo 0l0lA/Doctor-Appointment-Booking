@@ -1,19 +1,19 @@
 # MediBook architecture
 
-This diagram describes the Flutter UI in [revision adef409](https://github.com/0l0lA/Doctor-Appointment-Booking/tree/adef4092b07af45af19c43f0962654c91787f759). GitHub renders both diagrams from the editable Mermaid blocks in this file.
+This diagram describes the Flutter UI in [revision 4239865](https://github.com/0l0lA/Doctor-Appointment-Booking/tree/4239865c289d83a1cd98716bf75fa9d536a3ddbd). GitHub renders both diagrams from the editable Mermaid blocks in this file.
 
 ## Session and data flow
 
 ```mermaid
 flowchart TD
-  App["MyApp in main.dart"] -->|authStateChanges| Auth["Firebase Authentication"]
+  App["BookingApp in main.dart"] -->|authStateChanges| Auth["Firebase Authentication"]
   App -->|Signed out| Login["Welcome and Login"]
   Login -->|Register, sign in or reset| AS["AuthService"]
   AS --> Auth
   AS -->|Profile records| DB[("Cloud Firestore")]
   App -->|Signed in| Profile["StreamBuilder watches users/uid"]
   DB -->|Role and status| Profile
-  Profile -->|Active profile| UI["Clinic in clinic.dart"]
+  Profile -->|Active profile| UI["Clinic in screens.dart"]
   Profile -->|Missing, disabled or error| Gate["Wait or sign out"]
   UI --> Patient["Patient"]
   UI --> Doctor["Doctor"]
@@ -34,13 +34,13 @@ flowchart TD
   Rules["firestore.rules"] -.->|Checks client requests| DB
 ```
 
-**State and navigation.** [MyApp](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/adef4092b07af45af19c43f0962654c91787f759/lib/main.dart) observes the session and the current user document. A key based on the user ID and role gives [Clinic](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/adef4092b07af45af19c43f0962654c91787f759/lib/clinic.dart) fresh state when either changes. The selected destination is local widget state. The UI uses a bottom navigation bar below 760 logical pixels and an extended navigation rail at or above that width. Detail pages use Navigator routes. Date, time and confirmation use dialogs.
+**State and navigation.** [BookingApp](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/4239865c289d83a1cd98716bf75fa9d536a3ddbd/lib/thaer_ui/main.dart) observes the session and the current user document. Keys for the user ID and role give [Clinic](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/4239865c289d83a1cd98716bf75fa9d536a3ddbd/lib/thaer_ui/screens.dart) fresh state when either changes. The selected destination is local widget state. The UI uses a bottom navigation bar below 760 logical pixels and an extended navigation rail at or above that width. Detail pages use Navigator routes. Date, time and confirmation use dialogs.
 
 **Read behavior.** Appointment and availability lists use streams. The directory and administrator totals use one-time reads. Refresh the directory to check a new opening. Reopen the admin home screen to reload statistics. The doctor schedule includes non-pending records, so check each status before treating it as a future visit.
 
 ## How a slot changes hands
 
-For a doctor working 09:00–11:00, [SlotService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/adef4092b07af45af19c43f0962654c91787f759/lib/services/slot_service.dart) considers four complete 30-minute intervals. It removes elapsed times and existing locks. [AppointmentService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/adef4092b07af45af19c43f0962654c91787f759/lib/services/appointment_service.dart) checks the requested lock again inside a transaction, since another patient can book after the directory loads.
+For a doctor working 09:00–11:00, [SlotService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/4239865c289d83a1cd98716bf75fa9d536a3ddbd/lib/services/slot_service.dart) considers four complete 30-minute intervals. It removes elapsed times and existing locks. [AppointmentService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/4239865c289d83a1cd98716bf75fa9d536a3ddbd/lib/services/appointment_service.dart) checks the requested lock again inside a transaction, since another patient can book after the directory loads.
 
 ```mermaid
 sequenceDiagram
@@ -81,10 +81,10 @@ A new time that is already taken leaves the original booking unchanged. Selectin
 ## Stored records
 
 - `users/{uid}` carries the name, contact information, role and status. The role-specific collections are `patients`, `doctors` and `admins`. Firebase Authentication manages credentials.
-- `availability/{periodId}` defines a weekday and start and end times for one doctor. [AvailabilityService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/adef4092b07af45af19c43f0962654c91787f759/lib/services/availability_service.dart) rejects overlapping active periods for the same weekday.
+- `availability/{periodId}` defines a weekday and start and end times for one doctor. [AvailabilityService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/4239865c289d83a1cd98716bf75fa9d536a3ddbd/lib/services/availability_service.dart) rejects overlapping active periods for the same weekday.
 - `appointments/{id}` connects the patient, doctor, date, time, reason and status. A `slots/{doctorId}_{yyyy-MM-dd}_{HH:mm}` record points to an appointment. A completed visit uses its appointment ID in `visits`.
-- [AccountService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/adef4092b07af45af19c43f0962654c91787f759/lib/services/account_service.dart) uses a secondary Firebase app when creating a doctor so the administrator keeps their session. Removing a doctor disables the user and removes the professional record while preserving historical appointment references.
+- [AccountService](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/4239865c289d83a1cd98716bf75fa9d536a3ddbd/lib/services/account_service.dart) uses a secondary Firebase app when creating a doctor so the administrator keeps their session. Removing a doctor disables the user and removes the professional record while preserving historical appointment references.
 
 ## Verification boundaries
 
-The [widget tests](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/adef4092b07af45af19c43f0962654c91787f759/test/stage2_ui_test.dart) inject fake Firestore data into Clinic. They exercise UI interactions without contacting a live clinic. Client-side role selection controls which screens appear. The independent [rules suite](../firestore-tests/rules.test.mjs) exercises the [Firestore rules](../firestore.rules) in the emulator. See the [README](README.md) for both commands.
+The [widget tests](https://github.com/0l0lA/Doctor-Appointment-Booking/blob/4239865c289d83a1cd98716bf75fa9d536a3ddbd/test/stage2_ui_test.dart) inject fake Firestore data into Clinic. They exercise UI interactions without contacting a live clinic. Client-side role selection controls which screens appear. The independent [rules suite](../firestore-tests/rules.test.mjs) exercises the [Firestore rules](../firestore.rules) in the emulator. See the [README](README.md) for both commands.
